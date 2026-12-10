@@ -111,17 +111,39 @@ def fetch(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ja,zh-TW;q=0.8"})
     with urllib.request.urlopen(req, timeout=30) as r:
         raw = r.read()
-        charset = r.headers.get_content_charset()
-    if not charset:
-        m = re.search(rb'charset=["\']?([A-Za-z0-9_\-]+)', raw[:3000])
-        charset = m.group(1).decode() if m else "utf-8"
-    charset = charset.lower()
-    if charset in ("shift_jis", "sjis", "x-sjis"):
-        charset = "cp932"
-    try:
-        return raw.decode(charset, errors="replace")
-    except LookupError:
-        return raw.decode("utf-8", errors="replace")
+        header_cs = r.headers.get_content_charset()
+    return decode_html(raw, header_cs)
+
+
+def decode_html(raw: bytes, header_cs: str | None = None) -> str:
+    """依序嘗試：伺服器宣告的編碼 → 網頁 meta 宣告的編碼 → UTF-8 → Shift_JIS(cp932) → EUC-JP，
+    用第一個能「完整」解讀的；都不行就選亂碼最少的。"""
+    cands = []
+    if header_cs:
+        cands.append(header_cs)
+    for m in re.finditer(rb'charset=["\']?([A-Za-z0-9_\-]+)', raw[:5000]):
+        cands.append(m.group(1).decode("ascii", "ignore"))
+    cands += ["utf-8", "cp932", "euc_jp"]
+    seen, order = set(), []
+    for c in cands:
+        c = c.lower()
+        if c in ("shift_jis", "sjis", "x-sjis", "shift-jis", "windows-31j", "ms932"):
+            c = "cp932"
+        if c not in seen:
+            seen.add(c)
+            order.append(c)
+    best, best_bad = None, None
+    for c in order:
+        try:
+            return raw.decode(c)
+        except LookupError:
+            continue
+        except UnicodeDecodeError:
+            text = raw.decode(c, errors="replace")
+            bad = text.count("\ufffd")
+            if best_bad is None or bad < best_bad:
+                best, best_bad = text, bad
+    return best if best is not None else raw.decode("utf-8", errors="replace")
 
 
 _log_lock = threading.Lock()
