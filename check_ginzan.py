@@ -24,6 +24,7 @@ import re
 import smtplib
 import sys
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -96,6 +97,7 @@ RAKUTEN_NONE = "ご指定の条件での空室が見つかりませんでした"
 JALAN_URL = ("https://www.jalan.net/yad{hid}/plan/"
              "?stayYear={y}&stayMonth={m}&stayDay={d}&stayCount=1&roomCount={rooms}&adultNum={nz}")
 JALAN_NONE = "設定された条件でご利用できるプランがないか"
+BUSY_MSG = "込み合っております"  # 「伺服器目前非常擁擠」頁面
 # 判斷「沒有空房」時也接受的其他說法（比對前會先去掉 HTML 標籤和空白）
 NONE_EXTRA = ["ご利用できるプランがない", "予約受付を停止", "空室が見つかりませんでした",
               "該当するプランがありません"]
@@ -109,9 +111,17 @@ SOURCE_NAME = {"portal": "組合網站", "rakuten": "樂天", "jalan": "Jalan"}
 
 def fetch(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ja,zh-TW;q=0.8"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        raw = r.read()
-        header_cs = r.headers.get_content_charset()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+            header_cs = r.headers.get_content_charset()
+    except urllib.error.HTTPError as e:
+        # Jalan 沒有可訂方案時可能回 404，但頁面裡仍有說明文字 → 照樣讀內容判斷
+        if e.code == 404:
+            raw = e.read()
+            header_cs = e.headers.get_content_charset() if e.headers else None
+        else:
+            raise
     return decode_html(raw, header_cs)
 
 
@@ -230,6 +240,11 @@ def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
         tag = f"{nz}名" + (f"×{rooms}間" if rooms > 1 else "")
         try:
             html = fetch(url)
+            for wait in (5, 15):  # 「伺服器擁擠」頁面 → 等一下再試，最多 2 次
+                if BUSY_MSG not in html:
+                    break
+                time.sleep(wait)
+                html = fetch(url)
         except Exception as e:
             warn(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 查詢失敗: {e}")
             time.sleep(2)
@@ -241,6 +256,9 @@ def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
             return task, "none"
         if "円" in text and len(html) > 5000:
             return task, "hit"
+        if BUSY_MSG in html:
+            warn(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 伺服器擁擠，重試後仍失敗")
+            return task, "fail"
         # 看不懂的頁面（被擋、維護中等）→ 當作查詢失敗，不誤報；印出標題和開頭文字方便判斷
         warn(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 頁面無法判斷（長度 {len(html)}）"
               + (f"｜{page_hint(html)}" if not hinted.get(source) else ""))
