@@ -1,10 +1,12 @@
 """
-銀山溫泉組合 (nj-yoyaku.net) 空房檢查
+銀山溫泉空房檢查（銀山溫泉組合網站 + 樂天 + Jalan）
 - 檢查指定日期範圍每晚、指定人數的空房
-- 以「日期 × 人數 × 旅館」為單位追蹤：
+- 以「來源 × 日期 × 人數 × 旅館」為單位追蹤：
     🆕 新出現空房 → 寄信通知一次
     ❌ 之前有、現在沒了 → 寄信通知一次
     同樣的空房持續存在 → 不重複寄信
+- 樂天 / Jalan 每次要查很多頁，預設每 60 分鐘才查一次（OTA_EVERY_MINUTES），
+  組合網站則每次觸發都查
 - 只用 Python 標準函式庫，不需要安裝任何套件
 
 環境變數（在 GitHub Secrets 設定）：
@@ -12,6 +14,7 @@
   GMAIL_APP_PASSWORD  Gmail「應用程式密碼」（16 碼，不是登入密碼）
   MAIL_TO             收件人，可填多個、用逗號分隔（可省略，預設 = GMAIL_USER）
   TEST_EMAIL          設為 1 時只寄一封測試信
+  FORCE_OTA           設為 1 時這次一定查樂天 / Jalan（測試用）
 """
 
 import datetime as dt
@@ -29,24 +32,90 @@ from pathlib import Path
 # ===== 可以自行修改的設定 =====
 START = dt.date(2027, 3, 1)
 END = dt.date(2027, 3, 10)
-PEOPLE = [2, 4]
-ONLY_INNS = []  # 例如 ["能登屋旅館", "ホテル　藤屋"]；空的 = 全部 11 間都通知
-NOTIFY_GONE = True  # True = 之前通知過的空房消失時也寄信
+PEOPLE = [2, 4]        # 1 間房住幾個人（三個來源都查）
+MULTI_ROOMS = [(2, 2)]  # 樂天 / Jalan 另外查「每間幾人 × 幾間」，例如 (2, 2) = 2 名×2 間；不要就改成 []
+ONLY_INNS = []          # 例如 ["能登屋", "藤屋"]；空的 = 全部都通知（部分比對，寫關鍵字即可）
+NOTIFY_GONE = True      # True = 之前通知過的空房消失時也寄信
+# 以下三項可以不改程式，直接在 GitHub 的 Settings → Secrets and variables → Actions → Variables
+# 用 CHECK_RAKUTEN / CHECK_JALAN（true / false）和 OTA_EVERY_MINUTES（數字）開關；沒設定就用這裡的預設值
+CHECK_PORTAL = True     # 銀山溫泉組合網站（一定會查）
+CHECK_RAKUTEN = False   # 樂天（預設關）
+CHECK_JALAN = False     # Jalan（預設關）
+OTA_EVERY_MINUTES = 20  # 樂天 / Jalan 多久查一次（分鐘）
+
+# 樂天的旅館編號（hotel.travel.rakuten.co.jp/hotelinfo/plan/編號）
+RAKUTEN_HOTELS = {
+    "52933": "旅館松本",
+    "176672": "旅籠いとうや",
+    "68602": "旅館藤屋",
+    "184539": "本館古勢起屋",
+    "111235": "古勢起屋別館",
+    "137447": "古山閣",
+    "111234": "仙峡の宿 銀山荘",
+    "135388": "滝と蕎麦の宿 瀧見舘",
+    "166139": "御宿 やなだ屋",
+}
+# Jalan 的旅館編號（www.jalan.net/yad編號/）
+JALAN_HOTELS = {
+    "319755": "旅館 永澤平八",
+    "331048": "昭和館",
+    "321441": "能登屋旅館",
+    "313120": "旅館 松本",
+    "314994": "仙峡の宿 銀山荘",
+    "380332": "御宿 やなだ屋",
+}
 # =============================
 
-BASE = "https://www.nj-yoyaku.net"
-SEARCH = BASE + "/portal/search?date={date}&nz={nz}&pref=6&area=0&onse=10&city=0"
-NO_PLAN = "表示できるプランがございません"
+
+
+def _env_bool(name, default):
+    v = (os.environ.get(name) or "").strip().lower()
+    if v in ("1", "true", "yes", "on", "開"):
+        return True
+    if v in ("0", "false", "no", "off", "關"):
+        return False
+    return default
+
+
+CHECK_RAKUTEN = _env_bool("CHECK_RAKUTEN", CHECK_RAKUTEN)
+CHECK_JALAN = _env_bool("CHECK_JALAN", CHECK_JALAN)
+try:
+    OTA_EVERY_MINUTES = int(os.environ.get("OTA_EVERY_MINUTES") or OTA_EVERY_MINUTES)
+except ValueError:
+    pass
+
+PORTAL_URL = "https://www.nj-yoyaku.net/portal/search?date={date}&nz={nz}&pref=6&area=0&onse=10&city=0"
+PORTAL_NONE = "表示できるプランがございません"
+RAKUTEN_URL = ("https://hotel.travel.rakuten.co.jp/hotelinfo/plan/{hid}"
+               "?f_nen1={y}&f_tuki1={m}&f_hi1={d}&f_nen2={y2}&f_tuki2={m2}&f_hi2={d2}"
+               "&f_heya_su={rooms}&f_otona_su={nz}")
+RAKUTEN_NONE = "ご指定の条件での空室が見つかりませんでした"
+JALAN_URL = ("https://www.jalan.net/yad{hid}/plan/"
+             "?stayYear={y}&stayMonth={m}&stayDay={d}&stayCount=1&roomCount={rooms}&adultNum={nz}")
+JALAN_NONE = "設定された条件でご利用できるプランがないか"
+
 STATE_FILE = Path(__file__).with_name("last_hits.json")
 WEEKDAY = "一二三四五六日"
 TW = dt.timezone(dt.timedelta(hours=8))
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+SOURCE_NAME = {"portal": "組合網站", "rakuten": "樂天", "jalan": "Jalan"}
 
 
 def fetch(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ja,zh-TW;q=0.8"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", errors="replace")
+        raw = r.read()
+        charset = r.headers.get_content_charset()
+    if not charset:
+        m = re.search(rb'charset=["\']?([A-Za-z0-9_\-]+)', raw[:3000])
+        charset = m.group(1).decode() if m else "utf-8"
+    charset = charset.lower()
+    if charset in ("shift_jis", "sjis", "x-sjis"):
+        charset = "cp932"
+    try:
+        return raw.decode(charset, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
 
 
 def inn_names(html: str) -> list[str]:
@@ -55,49 +124,94 @@ def inn_names(html: str) -> list[str]:
     return list(dict.fromkeys(n for n in names if n))
 
 
+def wanted(inn: str) -> bool:
+    if not ONLY_INNS:
+        return True
+    norm = lambda s: re.sub(r"[\s　]", "", s)
+    return any(norm(w) in norm(inn) for w in ONLY_INNS)
+
+
 def key(s: dict) -> str:
-    return f"{s['date']}|{s['people']}|{s['inn']}"
+    return f"{s['source']}|{s['date']}|{s['people']}|{s.get('rooms', 1)}|{s['inn']}"
 
 
-def check() -> tuple[dict, set]:
-    """回傳 (目前空房 {key: slot}, 查詢失敗的 {(date, people)})"""
-    slots, failed = {}, set()
+def dates():
     d = START
     while d <= END:
+        yield d
+        d += dt.timedelta(days=1)
+
+
+def check_portal(slots, failed):
+    for d in dates():
         for nz in PEOPLE:
-            url = SEARCH.format(date=d.isoformat(), nz=nz)
+            url = PORTAL_URL.format(date=d.isoformat(), nz=nz)
             try:
                 html = fetch(url)
             except Exception as e:
-                print(f"[WARN] {d} {nz}名 查詢失敗: {e}", file=sys.stderr)
-                failed.add((d.isoformat(), nz))
+                print(f"[WARN] 組合網站 {d} {nz}名 查詢失敗: {e}", file=sys.stderr)
+                failed.add(("portal", d.isoformat(), nz, 1, None))
                 time.sleep(2)
                 continue
-            if NO_PLAN not in html:
-                inns = inn_names(html) or ["（旅館名稱解析失敗）"]
-                for inn in inns:
-                    if ONLY_INNS and inn not in ONLY_INNS:
-                        continue
-                    s = {"date": d.isoformat(), "people": nz, "inn": inn, "url": url}
+            if PORTAL_NONE not in html:
+                for inn in inn_names(html) or ["（旅館名稱解析失敗）"]:
+                    if wanted(inn):
+                        s = {"source": "portal", "date": d.isoformat(), "people": nz, "rooms": 1, "inn": inn, "url": url}
+                        slots[key(s)] = s
+            time.sleep(1)
+
+
+def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
+    stats = {"none": 0, "hit": 0, "fail": 0}
+    for hid, inn in hotels.items():
+        if not wanted(inn):
+            continue
+        for d in dates():
+            d2 = d + dt.timedelta(days=1)
+            for nz, rooms in [(p, 1) for p in PEOPLE] + list(MULTI_ROOMS):
+                url = url_tmpl.format(hid=hid, y=d.year, m=d.month, d=d.day,
+                                      y2=d2.year, m2=d2.month, d2=d2.day, nz=nz, rooms=rooms)
+                tag = f"{nz}名" + (f"×{rooms}間" if rooms > 1 else "")
+                try:
+                    html = fetch(url)
+                except Exception as e:
+                    print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 查詢失敗: {e}", file=sys.stderr)
+                    failed.add((source, d.isoformat(), nz, rooms, inn))
+                    stats["fail"] += 1
+                    time.sleep(2)
+                    continue
+                if none_msg in html:
+                    stats["none"] += 1
+                elif "円" in html and len(html) > 5000:
+                    s = {"source": source, "date": d.isoformat(), "people": nz, "rooms": rooms, "inn": inn, "url": url}
                     slots[key(s)] = s
-            time.sleep(1)  # 對網站客氣一點
-        d += dt.timedelta(days=1)
-    return slots, failed
+                    stats["hit"] += 1
+                else:  # 看不懂的頁面（被擋、維護中等）→ 當作查詢失敗，不誤報
+                    print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 頁面無法判斷（長度 {len(html)}）",
+                          file=sys.stderr)
+                    failed.add((source, d.isoformat(), nz, rooms, inn))
+                    stats["fail"] += 1
+                time.sleep(0.7)
+    print(f"{SOURCE_NAME[source]}：無空房 {stats['none']}、有空房 {stats['hit']}、失敗 {stats['fail']}")
 
 
-def load_state() -> dict:
+def load_state() -> tuple[dict, str | None]:
     if not STATE_FILE.exists():
-        return {}
+        return {}, None
     data = json.loads(STATE_FILE.read_text("utf-8"))
+    last_ota = None
+    if isinstance(data, dict):
+        last_ota = data.get("last_ota")
+        data = data.get("slots", [])
     out = {}
     for h in data:
-        if "inn" in h:
-            out[key(h)] = h
-        else:  # 舊版格式（inns 為清單）
-            for inn in h.get("inns") or ["（旅館名稱解析失敗）"]:
-                s = {"date": h["date"], "people": h["people"], "inn": inn, "url": h["url"]}
-                out[key(s)] = s
-    return out
+        src = h.get("source", "portal")
+        inns = [h["inn"]] if "inn" in h else (h.get("inns") or ["（旅館名稱解析失敗）"])
+        for inn in inns:
+            s = {"source": src, "date": h["date"], "people": h["people"], "rooms": h.get("rooms", 1),
+                 "inn": inn, "url": h["url"]}
+            out[key(s)] = s
+    return out, last_ota
 
 
 def send_mail(subject: str, body: str) -> None:
@@ -118,26 +232,59 @@ def send_mail(subject: str, body: str) -> None:
 
 def label(s: dict) -> str:
     d = dt.date.fromisoformat(s["date"])
-    return f"{d.month}/{d.day}（週{WEEKDAY[d.weekday()]}）{s['people']}名：{s['inn']}"
+    rooms = s.get("rooms", 1)
+    tag = f"{s['people']}名" + (f"×{rooms}間" if rooms > 1 else "")
+    return f"[{SOURCE_NAME.get(s['source'], s['source'])}] {d.month}/{d.day}（週{WEEKDAY[d.weekday()]}）{tag}：{s['inn']}"
 
 
 def sort_slots(xs):
-    return sorted(xs, key=lambda s: (s["date"], s["people"], s["inn"]))
+    return sorted(xs, key=lambda s: (s["date"], s.get("rooms", 1), s["people"], s["source"], s["inn"]))
 
 
 def main() -> None:
     if os.environ.get("TEST_EMAIL") == "1":
+        srcs = [n for n, on in (("組合網站", CHECK_PORTAL), ("樂天", CHECK_RAKUTEN), ("Jalan", CHECK_JALAN)) if on]
         send_mail("🔔 銀山溫泉空房通知：測試信",
                   "GitHub Actions 的 Email 設定成功！\n"
-                  f"檢查範圍：{START}～{END}，{'/'.join(map(str, PEOPLE))}名。")
+                  f"檢查範圍：{START}～{END}，{'/'.join(map(str, PEOPLE))}名"
+                  + "".join(f"、{p}名×{r}間" for p, r in MULTI_ROOMS) + "。\n"
+                  f"檢查來源：{'、'.join(srcs)}")
         return
 
-    now_slots, failed = check()
-    old_slots = load_state()
+    print(f"設定：組合網站 {'開' if CHECK_PORTAL else '關'}、樂天 {'開' if CHECK_RAKUTEN else '關'}、"
+          f"Jalan {'開' if CHECK_JALAN else '關'}、樂天/Jalan 每 {OTA_EVERY_MINUTES} 分鐘")
+    old_slots, last_ota = load_state()
+    # 改了日期範圍或人數後，範圍外的舊紀錄直接丟掉，不寄「沒了」
+    enabled = {"portal": CHECK_PORTAL, "rakuten": CHECK_RAKUTEN, "jalan": CHECK_JALAN}
+    old_slots = {k: s for k, s in old_slots.items()
+                 if enabled.get(s["source"], False)  # 關掉的來源，舊紀錄直接丟掉、不寄「沒了」
+                 and START.isoformat() <= s["date"] <= END.isoformat()
+                 and (s["people"], s.get("rooms", 1)) in [(p, 1) for p in PEOPLE] + list(MULTI_ROOMS)}
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    do_ota = (os.environ.get("FORCE_OTA") == "1" or last_ota is None or
+              now_utc - dt.datetime.fromisoformat(last_ota) >= dt.timedelta(minutes=OTA_EVERY_MINUTES - 5))
 
-    # 查詢失敗的日期/人數：沿用上次的狀態，避免誤判成「沒了」
+    now_slots, failed, checked = {}, set(), set()
+    if CHECK_PORTAL:
+        check_portal(now_slots, failed)
+        checked.add("portal")
+    if do_ota:
+        if CHECK_RAKUTEN:
+            check_ota("rakuten", RAKUTEN_HOTELS, RAKUTEN_URL, RAKUTEN_NONE, now_slots, failed)
+            checked.add("rakuten")
+        if CHECK_JALAN:
+            check_ota("jalan", JALAN_HOTELS, JALAN_URL, JALAN_NONE, now_slots, failed)
+            checked.add("jalan")
+        last_ota = now_utc.isoformat()
+    else:
+        print("這次不查樂天 / Jalan（未到間隔時間）")
+
+    # 這次沒查的來源、或查詢失敗的項目：沿用上次的狀態，避免誤判成「沒了」
     for k, s in old_slots.items():
-        if (s["date"], s["people"]) in failed:
+        if s["source"] not in checked:
+            now_slots.setdefault(k, s)
+        elif ((s["source"], s["date"], s["people"], s.get("rooms", 1), None) in failed or
+              (s["source"], s["date"], s["people"], s.get("rooms", 1), s["inn"]) in failed):
             now_slots.setdefault(k, s)
 
     new = sort_slots(s for k, s in now_slots.items() if k not in old_slots)
@@ -163,6 +310,7 @@ def main() -> None:
             body += "\n".join(f"• {label(s)}\n  {s['url']}" for s in still) + "\n"
         if not now_slots:
             body += "\n目前檢查範圍內已經沒有任何空房。\n"
+        body += "\n※ 樂天 / Jalan 的結果請點連結再確認一次房型與人數。\n"
 
         parts = []
         if new:
@@ -173,7 +321,8 @@ def main() -> None:
     else:
         print("空房沒有變動，不寄信。")
 
-    STATE_FILE.write_text(json.dumps(sort_slots(now_slots.values()), ensure_ascii=False, indent=1), "utf-8")
+    STATE_FILE.write_text(json.dumps({"last_ota": last_ota, "slots": sort_slots(now_slots.values())},
+                                     ensure_ascii=False, indent=1), "utf-8")
 
 
 if __name__ == "__main__":
