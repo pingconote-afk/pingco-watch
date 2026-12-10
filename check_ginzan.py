@@ -5,7 +5,7 @@
     🆕 新出現空房 → 寄信通知一次
     ❌ 之前有、現在沒了 → 寄信通知一次
     同樣的空房持續存在 → 不重複寄信
-- 樂天 / Jalan 每次要查很多頁，預設每 60 分鐘才查一次（OTA_EVERY_MINUTES），
+- 樂天 / Jalan 每次要查很多頁，每 OTA_EVERY_MINUTES 分鐘才查一次，並同時開 OTA_WORKERS 個網頁；
   組合網站則每次觸發都查
 - 只用 Python 標準函式庫，不需要安裝任何套件
 
@@ -25,6 +25,7 @@ import smtplib
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from email.mime.text import MIMEText
 from html import unescape
 from pathlib import Path
@@ -40,8 +41,9 @@ NOTIFY_GONE = True      # True = 之前通知過的空房消失時也寄信
 # 用 CHECK_RAKUTEN / CHECK_JALAN（true / false）和 OTA_EVERY_MINUTES（數字）開關；沒設定就用這裡的預設值
 CHECK_PORTAL = True     # 銀山溫泉組合網站（一定會查）
 CHECK_RAKUTEN = False   # 樂天（預設關）
-CHECK_JALAN = True     # Jalan（預設關）
+CHECK_JALAN = True      # Jalan（開）
 OTA_EVERY_MINUTES = 20  # 樂天 / Jalan 多久查一次（分鐘）
+OTA_WORKERS = 3         # 樂天 / Jalan 同時開幾個網頁（越大越快，但越容易被擋；建議 2～3）
 
 # 樂天的旅館編號（hotel.travel.rakuten.co.jp/hotelinfo/plan/編號）
 RAKUTEN_HOTELS = {
@@ -163,6 +165,7 @@ def check_portal(slots, failed):
 
 def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
     stats = {"none": 0, "hit": 0, "fail": 0}
+    tasks = []
     for hid, inn in hotels.items():
         if not wanted(inn):
             continue
@@ -171,28 +174,38 @@ def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
             for nz, rooms in [(p, 1) for p in PEOPLE] + list(MULTI_ROOMS):
                 url = url_tmpl.format(hid=hid, y=d.year, m=d.month, d=d.day,
                                       y2=d2.year, m2=d2.month, d2=d2.day, nz=nz, rooms=rooms)
-                tag = f"{nz}名" + (f"×{rooms}間" if rooms > 1 else "")
-                try:
-                    html = fetch(url)
-                except Exception as e:
-                    print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 查詢失敗: {e}", file=sys.stderr)
-                    failed.add((source, d.isoformat(), nz, rooms, inn))
-                    stats["fail"] += 1
-                    time.sleep(2)
-                    continue
-                if none_msg in html:
-                    stats["none"] += 1
-                elif "円" in html and len(html) > 5000:
-                    s = {"source": source, "date": d.isoformat(), "people": nz, "rooms": rooms, "inn": inn, "url": url}
-                    slots[key(s)] = s
-                    stats["hit"] += 1
-                else:  # 看不懂的頁面（被擋、維護中等）→ 當作查詢失敗，不誤報
-                    print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 頁面無法判斷（長度 {len(html)}）",
-                          file=sys.stderr)
-                    failed.add((source, d.isoformat(), nz, rooms, inn))
-                    stats["fail"] += 1
-                time.sleep(0.7)
-    print(f"{SOURCE_NAME[source]}：無空房 {stats['none']}、有空房 {stats['hit']}、失敗 {stats['fail']}")
+                tasks.append((inn, d, nz, rooms, url))
+
+    def one(task):
+        inn, d, nz, rooms, url = task
+        tag = f"{nz}名" + (f"×{rooms}間" if rooms > 1 else "")
+        try:
+            html = fetch(url)
+        except Exception as e:
+            print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 查詢失敗: {e}", file=sys.stderr)
+            time.sleep(2)
+            return task, "fail"
+        finally:
+            time.sleep(0.7)  # 每個執行緒之間仍保留間隔，對網站客氣一點
+        if none_msg in html:
+            return task, "none"
+        if "円" in html and len(html) > 5000:
+            return task, "hit"
+        # 看不懂的頁面（被擋、維護中等）→ 當作查詢失敗，不誤報
+        print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 頁面無法判斷（長度 {len(html)}）", file=sys.stderr)
+        return task, "fail"
+
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=max(1, OTA_WORKERS)) as ex:
+        for (inn, d, nz, rooms, url), result in ex.map(one, tasks):
+            stats[result] += 1
+            if result == "hit":
+                s = {"source": source, "date": d.isoformat(), "people": nz, "rooms": rooms, "inn": inn, "url": url}
+                slots[key(s)] = s
+            elif result == "fail":
+                failed.add((source, d.isoformat(), nz, rooms, inn))
+    print(f"{SOURCE_NAME[source]}：無空房 {stats['none']}、有空房 {stats['hit']}、失敗 {stats['fail']}"
+          f"（{len(tasks)} 頁，{time.time() - t0:.0f} 秒）")
 
 
 def load_state() -> tuple[dict, str | None]:
