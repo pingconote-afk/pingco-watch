@@ -1,4 +1,21 @@
 {
- "last_ota": "2026-12-10T12:40:23.476869+00:00",
- "slots": []
+ "last_ota": "2026-12-10T12:51:20.388305+00:00",
+ "slots": [
+  {
+   "source": "jalan",
+   "date": "2027-03-09",
+   "people": 4,
+   "rooms": 1,
+   "inn": "旅館 永澤平八",
+   "url": "https://www.jalan.net/yad319755/plan/?stayYear=2027&stayMonth=3&stayDay=9&stayCount=1&roomCount=1&adultNum=4"
+  },
+  {
+   "source": "jalan",
+   "date": "2027-03-10",
+   "people": 4,
+   "rooms": 1,
+   "inn": "旅館 永澤平八",
+   "url": "https://www.jalan.net/yad319755/plan/?stayYear=2027&stayMonth=3&stayDay=10&stayCount=1&roomCount=1&adultNum=4"
+  }
+ ]
 }
