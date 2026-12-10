@@ -3,16 +3,20 @@ name: Ginzan vacancy check
 
 on:
   schedule:
-    - cron: "37 * * * *"   # 每 10 分鐘（UTC；GitHub 可能延遲幾分鐘）
+    - cron: "17 * * * *"      # 備援：每小時第 17 分；主要靠 cron-job.org 每 10 分鐘觸發
   workflow_dispatch:          # 可在 Actions 頁面手動執行
     inputs:
       test_email:
         description: "只寄測試信（不檢查空房）"
         type: boolean
         default: false
+      force_ota:
+        description: "這次一定查樂天 / Jalan"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write             # 用來存 last_hits.json，避免重複寄信
+  contents: write             # 用來存 last_hits.json
 
 concurrency:
   group: ginzan-check
@@ -21,7 +25,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20       # 查樂天 / Jalan 那一輪約 6～8 分鐘
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +39,10 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
           TEST_EMAIL: ${{ inputs.test_email && '1' || '0' }}
+          FORCE_OTA: ${{ inputs.force_ota && '1' || '0' }}
+          CHECK_RAKUTEN: ${{ vars.CHECK_RAKUTEN }}
+          CHECK_JALAN: ${{ vars.CHECK_JALAN }}
+          OTA_EVERY_MINUTES: ${{ vars.OTA_EVERY_MINUTES }}
         run: python check_ginzan.py
 
       - name: Save state
