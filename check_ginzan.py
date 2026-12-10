@@ -43,7 +43,7 @@ NOTIFY_GONE = True      # True = 之前通知過的空房消失時也寄信
 # 用 CHECK_RAKUTEN / CHECK_JALAN（true / false）和 OTA_EVERY_MINUTES（數字）開關；沒設定就用這裡的預設值
 CHECK_PORTAL = True     # 銀山溫泉組合網站（一定會查）
 CHECK_RAKUTEN = False   # 樂天（預設關）
-CHECK_JALAN = True      # Jalan（開）
+CHECK_JALAN = False      # Jalan（開）
 OTA_EVERY_MINUTES = 20  # 樂天 / Jalan 多久查一次（分鐘）
 OTA_WORKERS = 3         # 樂天 / Jalan 同時開幾個網頁（越大越快，但越容易被擋；建議 2～3）
 
