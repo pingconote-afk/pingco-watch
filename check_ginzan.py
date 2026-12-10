@@ -26,6 +26,7 @@ import sys
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+import threading
 from email.mime.text import MIMEText
 from html import unescape
 from pathlib import Path
@@ -95,6 +96,9 @@ RAKUTEN_NONE = "ご指定の条件での空室が見つかりませんでした"
 JALAN_URL = ("https://www.jalan.net/yad{hid}/plan/"
              "?stayYear={y}&stayMonth={m}&stayDay={d}&stayCount=1&roomCount={rooms}&adultNum={nz}")
 JALAN_NONE = "設定された条件でご利用できるプランがないか"
+# 判斷「沒有空房」時也接受的其他說法（比對前會先去掉 HTML 標籤和空白）
+NONE_EXTRA = ["ご利用できるプランがない", "予約受付を停止", "空室が見つかりませんでした",
+              "該当するプランがありません"]
 
 STATE_FILE = Path(__file__).with_name("last_hits.json")
 WEEKDAY = "一二三四五六日"
@@ -118,6 +122,27 @@ def fetch(url: str) -> str:
         return raw.decode(charset, errors="replace")
     except LookupError:
         return raw.decode("utf-8", errors="replace")
+
+
+_log_lock = threading.Lock()
+
+
+def warn(msg: str) -> None:
+    with _log_lock:
+        sys.stderr.write(msg + "\n")
+        sys.stderr.flush()
+
+
+def plain_text(html: str) -> str:
+    html = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=re.S | re.I)
+    text = unescape(re.sub(r"<[^>]+>", " ", html))
+    return re.sub(r"[\s\u3000]+", "", text)
+
+
+def page_hint(html: str) -> str:
+    m = re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.S | re.I)
+    title = unescape(m.group(1)).strip() if m else "（無標題）"
+    return f"標題：{title[:60]}｜開頭文字：{plain_text(html)[:80]}"
 
 
 def inn_names(html: str) -> list[str]:
@@ -151,7 +176,7 @@ def check_portal(slots, failed):
             try:
                 html = fetch(url)
             except Exception as e:
-                print(f"[WARN] 組合網站 {d} {nz}名 查詢失敗: {e}", file=sys.stderr)
+                warn(f"[WARN] 組合網站 {d} {nz}名 查詢失敗: {e}")
                 failed.add(("portal", d.isoformat(), nz, 1, None))
                 time.sleep(2)
                 continue
@@ -176,23 +201,28 @@ def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
                                       y2=d2.year, m2=d2.month, d2=d2.day, nz=nz, rooms=rooms)
                 tasks.append((inn, d, nz, rooms, url))
 
+    hinted = {}
+
     def one(task):
         inn, d, nz, rooms, url = task
         tag = f"{nz}名" + (f"×{rooms}間" if rooms > 1 else "")
         try:
             html = fetch(url)
         except Exception as e:
-            print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 查詢失敗: {e}", file=sys.stderr)
+            warn(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 查詢失敗: {e}")
             time.sleep(2)
             return task, "fail"
         finally:
             time.sleep(0.7)  # 每個執行緒之間仍保留間隔，對網站客氣一點
-        if none_msg in html:
+        text = plain_text(html)
+        if none_msg in html or re.sub(r"[\s\u3000]+", "", none_msg) in text or any(x in text for x in NONE_EXTRA):
             return task, "none"
-        if "円" in html and len(html) > 5000:
+        if "円" in text and len(html) > 5000:
             return task, "hit"
-        # 看不懂的頁面（被擋、維護中等）→ 當作查詢失敗，不誤報
-        print(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 頁面無法判斷（長度 {len(html)}）", file=sys.stderr)
+        # 看不懂的頁面（被擋、維護中等）→ 當作查詢失敗，不誤報；印出標題和開頭文字方便判斷
+        warn(f"[WARN] {SOURCE_NAME[source]} {inn} {d} {tag} 頁面無法判斷（長度 {len(html)}）"
+              + (f"｜{page_hint(html)}" if not hinted.get(source) else ""))
+        hinted[source] = True
         return task, "fail"
 
     t0 = time.time()
