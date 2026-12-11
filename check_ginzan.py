@@ -97,6 +97,7 @@ RAKUTEN_NONE = "ご指定の条件での空室が見つかりませんでした"
 JALAN_URL = ("https://www.jalan.net/yad{hid}/plan/"
              "?stayYear={y}&stayMonth={m}&stayDay={d}&stayCount=1&roomCount={rooms}&adultNum={nz}")
 JALAN_NONE = "設定された条件でご利用できるプランがないか"
+PORTAL_MAX_FAILS_IN_ROW = 3  # 組合網站連續失敗幾次就跳過這一輪剩下的日期
 BUSY_MSG = "込み合っております"  # 「伺服器目前非常擁擠」頁面
 # 判斷「沒有空房」時也接受的其他說法（比對前會先去掉 HTML 標籤和空白）
 NONE_EXTRA = ["ご利用できるプランがない", "予約受付を停止", "空室が見つかりませんでした",
@@ -202,22 +203,32 @@ def dates():
 
 
 def check_portal(slots, failed):
-    for d in dates():
-        for nz in PEOPLE:
-            url = PORTAL_URL.format(date=d.isoformat(), nz=nz)
-            try:
-                html = fetch(url)
-            except Exception as e:
-                warn(f"[WARN] 組合網站 {d} {nz}名 查詢失敗: {e}")
-                failed.add(("portal", d.isoformat(), nz, 1, None))
-                time.sleep(2)
-                continue
-            if PORTAL_NONE not in html:
-                for inn in inn_names(html) or ["（旅館名稱解析失敗）"]:
-                    if wanted(inn):
-                        s = {"source": "portal", "date": d.isoformat(), "people": nz, "rooms": 1, "inn": inn, "url": url}
-                        slots[key(s)] = s
-            time.sleep(1)
+    combos = [(d, nz) for d in dates() for nz in PEOPLE]
+    fails_in_row = 0
+    for i, (d, nz) in enumerate(combos):
+        url = PORTAL_URL.format(date=d.isoformat(), nz=nz)
+        try:
+            html = fetch(url)
+            fails_in_row = 0
+        except Exception as e:
+            warn(f"[WARN] 組合網站 {d} {nz}名 查詢失敗: {e}")
+            failed.add(("portal", d.isoformat(), nz, 1, None))
+            fails_in_row += 1
+            if fails_in_row >= PORTAL_MAX_FAILS_IN_ROW:
+                # 網站可能暫時掛掉：剩下的日期全部當作「查詢失敗」（沿用上次狀態），不再一頁一頁等
+                for d2, nz2 in combos[i + 1:]:
+                    failed.add(("portal", d2.isoformat(), nz2, 1, None))
+                warn(f"[WARN] 組合網站連續 {fails_in_row} 次查詢失敗，可能暫時無法連線，這次跳過剩下的 "
+                     f"{len(combos) - i - 1} 項（下次會自動再試）")
+                return
+            time.sleep(2)
+            continue
+        if PORTAL_NONE not in html:
+            for inn in inn_names(html) or ["（旅館名稱解析失敗）"]:
+                if wanted(inn):
+                    s = {"source": "portal", "date": d.isoformat(), "people": nz, "rooms": 1, "inn": inn, "url": url}
+                    slots[key(s)] = s
+        time.sleep(1)
 
 
 def check_ota(source, hotels, url_tmpl, none_msg, slots, failed):
