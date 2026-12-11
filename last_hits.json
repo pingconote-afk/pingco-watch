@@ -1,4 +1,37 @@
 {
- "last_ota": "2026-12-11T13:30:34.424573+00:00",
- "slots": []
+ "last_ota": "2026-12-11T13:50:23.331655+00:00",
+ "slots": [
+  {
+   "source": "portal",
+   "date": "2027-03-09",
+   "people": 2,
+   "rooms": 1,
+   "inn": "古勢起屋別館",
+   "url": "https://www.nj-yoyaku.net/portal/search?date=2027-03-09&nz=2&pref=6&area=0&onse=10&city=0"
+  },
+  {
+   "source": "portal",
+   "date": "2027-03-09",
+   "people": 4,
+   "rooms": 1,
+   "inn": "古勢起屋別館",
+   "url": "https://www.nj-yoyaku.net/portal/search?date=2027-03-09&nz=4&pref=6&area=0&onse=10&city=0"
+  },
+  {
+   "source": "portal",
+   "date": "2027-03-10",
+   "people": 2,
+   "rooms": 1,
+   "inn": "古勢起屋別館",
+   "url": "https://www.nj-yoyaku.net/portal/search?date=2027-03-10&nz=2&pref=6&area=0&onse=10&city=0"
+  },
+  {
+   "source": "portal",
+   "date": "2027-03-10",
+   "people": 4,
+   "rooms": 1,
+   "inn": "古勢起屋別館",
+   "url": "https://www.nj-yoyaku.net/portal/search?date=2027-03-10&nz=4&pref=6&area=0&onse=10&city=0"
+  }
+ ]
 }
