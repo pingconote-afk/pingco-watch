@@ -35,8 +35,8 @@ from pathlib import Path
 # ===== 可以自行修改的設定 =====
 START = dt.date(2027, 3, 1)
 END = dt.date(2027, 3, 5)
-PEOPLE = [2, 4]        # 1 間房住幾個人（三個來源都查）
-MULTI_ROOMS = [(2, 2)]  # 樂天 / Jalan 另外查「每間幾人 × 幾間」，例如 (2, 2) = 2 名×2 間；不要就改成 []
+PEOPLE = [2]        # 1 間房住幾個人（三個來源都查）
+MULTI_ROOMS = []  # 樂天 / Jalan 另外查「每間幾人 × 幾間」，例如 (2, 2) = 2 名×2 間；不要就改成 []
 ONLY_INNS = []          # 例如 ["能登屋", "藤屋"]；空的 = 全部都通知（部分比對，寫關鍵字即可）
 NOTIFY_GONE = True      # True = 之前通知過的空房消失時也寄信
 # 以下三項可以不改程式，直接在 GitHub 的 Settings → Secrets and variables → Actions → Variables
