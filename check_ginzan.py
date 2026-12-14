@@ -34,7 +34,7 @@ from pathlib import Path
 
 # ===== 可以自行修改的設定 =====
 START = dt.date(2027, 3, 1)
-END = dt.date(2027, 3, 5)
+END = dt.date(2027, 3, 3)
 PEOPLE = [2]        # 1 間房住幾個人（三個來源都查）
 MULTI_ROOMS = []  # 樂天 / Jalan 另外查「每間幾人 × 幾間」，例如 (2, 2) = 2 名×2 間；不要就改成 []
 ONLY_INNS = []          # 例如 ["能登屋", "藤屋"]；空的 = 全部都通知（部分比對，寫關鍵字即可）
@@ -44,7 +44,7 @@ NOTIFY_GONE = True      # True = 之前通知過的空房消失時也寄信
 CHECK_PORTAL = True     # 銀山溫泉組合網站（一定會查）
 CHECK_RAKUTEN = True   # 樂天（預設關, False）
 CHECK_JALAN = True      # Jalan（開, True）
-OTA_EVERY_MINUTES = 20  # 樂天 / Jalan 多久查一次（分鐘）
+OTA_EVERY_MINUTES = 10  # 樂天 / Jalan 多久查一次（分鐘）
 OTA_WORKERS = 3         # 樂天 / Jalan 同時開幾個網頁（越大越快，但越容易被擋；建議 2～3）
 
 # 樂天的旅館編號（hotel.travel.rakuten.co.jp/hotelinfo/plan/編號）
