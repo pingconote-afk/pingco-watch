@@ -1,4 +1,13 @@
 {
  "last_ota": "2026-12-17T07:00:40.715497+00:00",
- "slots": []
+ "slots": [
+  {
+   "source": "portal",
+   "date": "2027-03-01",
+   "people": 2,
+   "rooms": 1,
+   "inn": "仙峡の宿銀山荘",
+   "url": "https://www.nj-yoyaku.net/portal/search?date=2027-03-01&nz=2&pref=6&area=0&onse=10&city=0"
+  }
+ ]
 }
