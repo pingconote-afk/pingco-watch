@@ -1,4 +1,13 @@
 {
- "last_ota": "2026-12-18T17:00:47.370253+00:00",
- "slots": []
+ "last_ota": "2026-12-18T17:10:26.355374+00:00",
+ "slots": [
+  {
+   "source": "jalan",
+   "date": "2027-03-01",
+   "people": 2,
+   "rooms": 1,
+   "inn": "昭和館",
+   "url": "https://www.jalan.net/yad331048/plan/?stayYear=2027&stayMonth=3&stayDay=1&stayCount=1&roomCount=1&adultNum=2"
+  }
+ ]
 }
